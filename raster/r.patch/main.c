@@ -15,9 +15,7 @@
  *
  *****************************************************************************/
 
-#if defined(_OPENMP)
-#include <omp.h>
-#endif
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -27,6 +25,17 @@
 #include <grass/raster.h>
 
 #include "local_proto.h"
+
+/* Check if a map overlaps the rows from first to last in the window. */
+static bool overlaps(const struct Cell_head *map,
+                     const struct Cell_head *window, int first, int last)
+{
+    double north = Rast_row_to_northing(first, window);
+    double south = Rast_row_to_northing(last, window) - window->ns_res;
+
+    return south < map->north && north > map->south &&
+           window->west < map->east && window->east > map->west;
+}
 
 int main(int argc, char *argv[])
 {
@@ -117,9 +126,14 @@ int main(int argc, char *argv[])
     if (nfiles < 2)
         G_fatal_error(_("The minimum number of input raster maps is two"));
 
+    /* The inputs are opened for each thread only while its rows overlap
+     * them (see below), -1 marks an input which is not open. */
     infd = G_malloc(nprocs * sizeof(int *));
-    for (t = 0; t < nprocs; t++)
+    for (t = 0; t < nprocs; t++) {
         infd[t] = G_malloc(nfiles * sizeof(int));
+        for (i = 0; i < nfiles; i++)
+            infd[t][i] = -1;
+    }
     thread_statf = G_malloc(nprocs * (nfiles * sizeof(struct Cell_stats)));
     for (t = 0; t < nprocs; t++) {
         thread_statf[t] = G_malloc(nfiles * sizeof(struct Cell_stats));
@@ -130,13 +144,9 @@ int main(int argc, char *argv[])
         const char *name = names[i];
         int fd;
 
-        for (t = 0; t < nprocs; t++) {
-            infd[t][i] = Rast_open_old(name, "");
-        }
-
-        fd = infd[0][i];
-
+        fd = Rast_open_old(name, "");
         map_type = Rast_get_map_type(fd);
+        Rast_close(fd);
         if (map_type == FCELL_TYPE && out_type == CELL_TYPE)
             out_type = FCELL_TYPE;
         else if (map_type == DCELL_TYPE)
@@ -196,46 +206,71 @@ int main(int argc, char *argv[])
     while (written < nrows) {
         int start = written;
         int end = start + bufrows;
+        int block;
 
         if (end > nrows)
             end = nrows;
 
-#pragma omp parallel private(i) if (nprocs > 1)
-        {
-            int t_id = 0;
+        /* Each thread processes one block of consecutive rows. */
+        block = (end - start + nprocs - 1) / nprocs;
 
-#if defined(_OPENMP)
-            t_id = omp_get_thread_num();
-#endif
-            void *local_presult = presult[t_id];
-            void *local_patch = patch[t_id];
-            int *local_infd = infd[t_id];
+        /* Open only the inputs which overlap the block of each thread, so
+         * that tiles of a mosaic are not all open at once in every thread.
+         * This is done outside of the parallel region because opening a
+         * raster map may reallocate memory used by the reading threads.
+         * Inputs are closed before others are opened to keep the number of
+         * open files low. */
+        for (t = 0; t < nprocs; t++) {
+            int first = start + t * block;
+            int last = MIN(first + block, end) - 1;
 
-#pragma omp for schedule(static)
-            for (row = start; row < end; row++) {
-                double north_edge, south_edge;
+            for (i = 0; i < nfiles; i++) {
+                if (infd[t][i] >= 0 &&
+                    (first > last ||
+                     !overlaps(&cellhd[i], &window, first, last))) {
+                    Rast_close(infd[t][i]);
+                    infd[t][i] = -1;
+                }
+            }
+        }
+        for (t = 0; t < nprocs; t++) {
+            int first = start + t * block;
+            int last = MIN(first + block, end) - 1;
 
+            for (i = 0; i < nfiles; i++) {
+                if (infd[t][i] < 0 && first <= last &&
+                    overlaps(&cellhd[i], &window, first, last))
+                    infd[t][i] = Rast_open_old(names[i], "");
+            }
+        }
+
+#pragma omp parallel for schedule(static, 1) if (nprocs > 1)
+        for (t = 0; t < nprocs; t++) {
+            void *local_presult = presult[t];
+            void *local_patch = patch[t];
+            int *local_infd = infd[t];
+            int first = start + t * block;
+            int last = MIN(first + block, end) - 1;
+
+            for (int row = first; row <= last; row++) {
                 G_percent(computed, nrows, 2);
-                Rast_get_row(local_infd[0], local_presult, row, out_type);
-
-                north_edge = Rast_row_to_northing(row, &window);
-                south_edge = north_edge - window.ns_res;
+                /* Rows outside of an input map are null when read. */
+                if (overlaps(&cellhd[0], &window, row, row))
+                    Rast_get_row(local_infd[0], local_presult, row, out_type);
+                else
+                    Rast_set_null_value(local_presult, ncols, out_type);
 
                 if (out_type == CELL_TYPE && !no_support) {
                     Rast_update_cell_stats((CELL *)local_presult, ncols,
-                                           &thread_statf[t_id][0]);
+                                           &thread_statf[t][0]);
                 }
-                for (i = 1; i < nfiles; i++) {
-                    /* check if raster i overlaps with the current row */
-                    if (south_edge >= cellhd[i].north ||
-                        north_edge <= cellhd[i].south ||
-                        window.west >= cellhd[i].east ||
-                        window.east <= cellhd[i].west)
+                for (int i = 1; i < nfiles; i++) {
+                    if (!overlaps(&cellhd[i], &window, row, row))
                         continue;
 
                     Rast_get_row(local_infd[i], local_patch, row, out_type);
                     if (!do_patch(local_presult, local_patch,
-                                  &(thread_statf[t_id][i]), ncols, out_type,
+                                  &(thread_statf[t][i]), ncols, out_type,
                                   out_cell_size, use_zero, no_support))
                         break;
                 }
@@ -269,7 +304,8 @@ int main(int argc, char *argv[])
 
     for (t = 0; t < nprocs; t++)
         for (i = 0; i < nfiles; i++)
-            Rast_close(infd[t][i]);
+            if (infd[t][i] >= 0)
+                Rast_close(infd[t][i]);
 
     if (!no_support) {
         /*

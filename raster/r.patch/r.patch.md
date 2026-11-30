@@ -119,7 +119,13 @@ patched maps. The *-s* flag allows disabling the reading and creation of
 these support files, meaning that the *output* map will have no category
 labels and no explicit color table.
 
-Number of raster maps to be processed is given by the limit of the
+An input map is open only while the rows being processed overlap it.
+When the input maps are tiles of a mosaic, only the tiles overlapping
+the rows held in memory at a time (see **memory**) are open, and each
+thread opens the tiles overlapping its own rows. Setting **memory** to
+zero and **nprocs** to one keeps the fewest maps open.
+
+Number of raster maps open at once is given by the limit of the
 operating system. For example, both the hard and soft limits are
 typically 1024. The soft limit can be changed with e.g. `ulimit -n 1500`
 (UNIX-based operating systems) but not higher than the hard limit. If it
