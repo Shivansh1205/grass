@@ -284,49 +284,13 @@ def modify_datetime(
     tdelta_months = timedelta(0)
     tdelta_years = timedelta(0)
 
-    if months > 0:
-        # Compute the actual number of days in the month to add as timedelta
-        year = mydate.year
-        month = mydate.month
-
-        all_months = int(months) + int(month)
-        years_to_add = int(all_months / 12.001)
-        residual_months = all_months - (years_to_add * 12)
-
-        # Make a deep copy of the datetime object
-        dt1 = copy.copy(mydate)
-
-        # Make sure the month starts with a 1
-        if residual_months == 0:
-            residual_months = 1
-
-        dt1 = dt1.replace(year=year + years_to_add, month=residual_months)
-
-        tdelta_months = dt1 - mydate
-    elif months < 0:
-        # Compute the actual number of days in the month to add as timedelta
-        year = mydate.year
-        month = mydate.month
-        years_to_remove = 0
-
-        all_months = int(months) + int(month)
-        if all_months <= 0:
-            years_to_remove = abs(int(all_months / 12.001))
-            residual_months = all_months + (years_to_remove * 12)
-            years_to_remove += 1
-        else:
-            residual_months = all_months
-
-        # Make a deep copy of the datetime object
-        dt1 = copy.copy(mydate)
-
-        # Correct the months
-        if residual_months <= 0:
-            residual_months += 12
-
-        dt1 = dt1.replace(year=year - years_to_remove, month=residual_months)
-
-        tdelta_months = dt1 - mydate
+    if months != 0:
+        # Count months with a zero-based month so that divmod() carries the
+        # year correctly for both positive and negative month counts.
+        new_year, new_month = divmod(
+            mydate.year * 12 + mydate.month - 1 + int(months), 12
+        )
+        tdelta_months = mydate.replace(year=new_year, month=new_month + 1) - mydate
 
     if years != 0:
         # Make a deep copy of the datetime object

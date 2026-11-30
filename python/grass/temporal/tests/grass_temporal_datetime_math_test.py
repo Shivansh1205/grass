@@ -1,6 +1,6 @@
 """Tests for datetime arithmetic and granularity adjustment
 
-Both functions are pure datetime arithmetic, so no GRASS session and no
+These functions are pure datetime arithmetic, so no GRASS session and no
 temporal database are needed here.
 """
 
@@ -10,6 +10,7 @@ import pytest
 
 from grass.temporal.datetime_math import (
     adjust_datetime_to_granularity,
+    decrement_datetime_by_string,
     increment_datetime_by_string,
 )
 
@@ -33,6 +34,23 @@ from grass.temporal.datetime_math import (
 )
 def test_increment_datetime_by_string(start, increment, expected) -> None:
     assert increment_datetime_by_string(start, increment) == expected
+
+
+@pytest.mark.parametrize(
+    ("start", "decrement", "expected"),
+    [
+        (datetime(2001, 3, 1), "1 months", datetime(2001, 2, 1)),
+        (datetime(2001, 1, 1), "1 months", datetime(2000, 12, 1)),
+        (datetime(2001, 12, 1), "12 months", datetime(2000, 12, 1)),
+        (datetime(2001, 1, 1), "24 months", datetime(1999, 1, 1)),
+        # Results in December two or more calendar years earlier.
+        (datetime(2001, 1, 1), "13 months", datetime(1999, 12, 1)),
+        (datetime(2001, 12, 1), "24 months", datetime(1999, 12, 1)),
+        (datetime(2001, 5, 1), "29 months", datetime(1998, 12, 1)),
+    ],
+)
+def test_decrement_datetime_by_string(start, decrement, expected) -> None:
+    assert decrement_datetime_by_string(start, decrement) == expected
 
 
 @pytest.mark.parametrize(
