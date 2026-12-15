@@ -110,7 +110,8 @@ SQL parser error: syntax error, unexpected DESC, expecting NAME processing 'DESC
 ```
 
 indicates that a column name corresponds to a reserved SQL word (here:
-'DESC'). A different column name should be used. If this happens during
+'DESC'). The name can be written in double quotes (`"DESC"`), or a
+different column name can be used. If this happens during
 import with *v.in.ogr*, the *cnames* parameter can be used to assign
 different column names on the fly.
 

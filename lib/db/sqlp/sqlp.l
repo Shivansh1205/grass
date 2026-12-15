@@ -123,6 +123,16 @@
 				yylval.strval = (char*)strdup(yytext);
 				return NAME;
 			}
+%{
+ /* Tools quote names in SQL statements, so a name in double quotes is
+    accepted and the quotes are dropped. It must still be a valid name, but
+    it can also be a keyword. */
+%}
+\"[A-Za-z][A-Za-z0-9_]*\"	{
+				yylval.strval = (char*)strdup(yytext + 1);
+				yylval.strval[yyleng - 2] = '\0';
+				return NAME;
+			}
 
 %{
  /***************************************
